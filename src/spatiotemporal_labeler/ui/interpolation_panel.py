@@ -134,6 +134,13 @@ class InterpolationPanel(QWidget):
         manually added frames remain in the list even though they have no
         timeline label.
         """
+        signature = tuple(sorted(
+            (int(label.frame), str(label.name), str(label.color), label.phase_key)
+            for label in labels if 0 <= int(label.frame) < self._frame_count
+        ))
+        if signature == getattr(self, "_frame_labels_signature", None):
+            return
+        self._frame_labels_signature = signature
         existing_states = {
             int(self.keyframe_list.item(row).data(Qt.ItemDataRole.UserRole)):
             self.keyframe_list.item(row).checkState() == Qt.CheckState.Checked

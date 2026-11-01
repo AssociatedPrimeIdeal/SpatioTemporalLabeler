@@ -5,6 +5,7 @@ from .nrrd_sequence import (
     NiftiTransform,
     Sequence4D,
     SequenceFormatError,
+    SUPPORTED_IMAGE_SUFFIXES,
     is_supported_image_path,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "NiftiTransform",
     "Sequence4D",
     "SequenceFormatError",
+    "SUPPORTED_IMAGE_SUFFIXES",
     "is_supported_image_path",
 ]

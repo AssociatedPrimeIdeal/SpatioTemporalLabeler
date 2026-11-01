@@ -117,9 +117,14 @@ class ThresholdPanel(QWidget):
     @property
     def intensity_bounds(self) -> tuple[float, float]:
         span = self._image_maximum - self._image_minimum
-        lower = self._image_minimum + self.lower_control.value() * span / 100.0
-        upper = self._image_minimum + self.upper_control.value() * span / 100.0
-        return lower, upper
+        def intensity(percent: float) -> float:
+            if percent <= 0.0:
+                return self._image_minimum
+            if percent >= 100.0:
+                return self._image_maximum
+            return self._image_minimum + percent * span / 100.0
+
+        return intensity(self.lower_control.value()), intensity(self.upper_control.value())
 
     def _lower_changed(self, value: float) -> None:
         if value > self.upper_control.value():

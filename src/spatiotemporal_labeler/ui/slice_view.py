@@ -658,11 +658,9 @@ class SliceView(pg.PlotWidget):
             self.set_mask_overlay(None, labels, global_opacity=global_opacity)
         else:
             self.set_mask_overlay(mask, labels, rect, global_opacity)
-        self.getPlotItem().setTitle(
-            f"{self.plane}  |  {fixed_axis} {fixed_index + 1}",
-            color="#dce8e9",
-            size="10pt",
-        )
+        title = f"{self.plane}  |  {fixed_axis} {fixed_index + 1}"
+        if title != self.getPlotItem().titleLabel.text:
+            self.getPlotItem().setTitle(title, color="#dce8e9", size="10pt")
         signature = (float(width), float(height), *map(float, spacing))
         self._data_rect = rect
         if signature != self._geometry_signature:
@@ -858,6 +856,11 @@ class TemporalView(pg.PlotWidget):
 
     def set_orientation_settings(self, settings: OrientationSettings) -> None:
         self.orientation_settings = settings
+        signature = (self.mode, settings.flips(self.mode),
+                     settings.axis_label(self.mode, 0), settings.axis_label(self.mode, 1))
+        if signature == getattr(self, "_orientation_signature", None):
+            return
+        self._orientation_signature = signature
         horizontal, vertical = settings.flips(self.mode)
         self.getViewBox().invertX(horizontal)
         self.getViewBox().invertY(vertical)
@@ -999,9 +1002,9 @@ class TemporalView(pg.PlotWidget):
             self.time_line.show()
             self.spatial_line.setValue(cursor[0] * spacing)
             self.time_line.setValue(cursor[1] * self.time_stretch)
-        self.getPlotItem().setTitle(
-            f"{mode}  |  {fixed_text}", color="#dce8e9", size="10pt"
-        )
+        title = f"{mode}  |  {fixed_text}"
+        if title != self.getPlotItem().titleLabel.text:
+            self.getPlotItem().setTitle(title, color="#dce8e9", size="10pt")
         self.set_orientation_settings(self.orientation_settings)
         axis = mode[0]
         self.spatial_line.setPen(

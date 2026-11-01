@@ -7,6 +7,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage
 
+from ._bounding_box import foreground_slices
+
 
 MORPHOLOGY_OPERATIONS = (
     "remove_small_components",
@@ -143,11 +145,18 @@ def apply_label_morphology(
         if operation in {"opening", "closing"}
         else None
     )
-    transformed: dict[int, NDArray[np.bool_]] = {}
+    # Opening/closing each use two passes: retain the complete dependency halo.
+    margin = (
+        2 * (np.asarray(physical_structure.shape) // 2)
+        if physical_structure is not None else 1
+    )
+    transformed = {}
     for value in values:
         if progress is not None and not progress():
             raise RuntimeError("Morphology cancelled")
-        binary = source == value
+        selection = source == value
+        bounds = foreground_slices(selection, margin)
+        binary = selection[bounds].copy()
         if operation == "remove_small_components":
             result = remove_small_components(
                 binary, minimum_volume_mm3, spacing_xyz, connectivity
@@ -158,14 +167,15 @@ def apply_label_morphology(
             result = ndimage.binary_opening(binary, structure=physical_structure)
         else:
             result = ndimage.binary_closing(binary, structure=physical_structure)
-        transformed[value] = np.asarray(result, dtype=bool)
+        transformed[value] = (bounds, binary, np.asarray(result, dtype=bool))
 
     output = source.copy()
-    for value, result in transformed.items():
-        output[(source == value) & ~result] = 0
-    for value, result in transformed.items():
-        additions = result & (source == 0) & (output == 0)
-        output[additions] = value
+    for value, (bounds, binary, result) in transformed.items():
+        output[bounds][binary & ~result] = 0
+    for value, (bounds, _binary, result) in transformed.items():
+        target = output[bounds]
+        additions = result & (source[bounds] == 0) & (target == 0)
+        target[additions] = value
     return output
 
 

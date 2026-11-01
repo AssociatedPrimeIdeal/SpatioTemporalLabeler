@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from spatiotemporal_labeler.tools import (
     automatic_thresholds,
@@ -45,3 +46,14 @@ def test_connected_seed_region_does_not_cross_a_barrier():
 
     assert selected[1, 2]
     assert not np.any(selected[4:, :])
+
+
+@pytest.mark.parametrize("method", ("otsu", "triangle", "li", "yen", "isodata", "multi_otsu", "kittler"))
+def test_automatic_upper_bound_keeps_bright_voxels_outside_the_histogram_sample(method):
+    data = np.tile([0.0, 0.0, 10.0, 10.0], 500_001)
+    data[1] = 100.0  # The histogram's stride-two sample misses this voxel.
+
+    lower, upper = automatic_thresholds(data, method)
+
+    assert upper == 100.0
+    assert build_threshold_mask(data.reshape(1, -1), method, lower, upper)[0, 1]

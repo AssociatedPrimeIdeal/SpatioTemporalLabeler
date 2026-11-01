@@ -54,11 +54,12 @@ def test_axis_transform_is_reversible(shape, time_first, expected_order):
 
 
 @pytest.mark.parametrize("time_first", [False, True])
-def test_save_preserves_original_axis_semantics(tmp_path, time_first):
+@pytest.mark.parametrize("suffix", [".nrrd", ".nhdr"])
+def test_save_preserves_original_axis_semantics(tmp_path, time_first, suffix):
     shape = (2, 4, 5, 6) if time_first else (4, 5, 6, 2)
     source_data = np.arange(np.prod(shape), dtype=np.int16).reshape(shape)
-    source_path = tmp_path / "source.seg.seq.nrrd"
-    saved_path = tmp_path / "saved.seg.seq.nrrd"
+    source_path = tmp_path / ("source.seg.seq" + suffix)
+    saved_path = tmp_path / ("saved.seg.seq" + suffix)
     nrrd.write(str(source_path), source_data, sequence_header(time_first), index_order="F")
 
     sequence = Sequence4D.load(source_path)
@@ -68,6 +69,11 @@ def test_save_preserves_original_axis_semantics(tmp_path, time_first):
     saved_data, saved_header = nrrd.read(str(saved_path), index_order="F")
 
     assert np.array_equal(saved_data, expected_original)
+    assert saved_data.dtype == source_data.dtype
+    np.testing.assert_array_equal(saved_header["space origin"], sequence_header()["space origin"])
+    if suffix == ".nhdr":
+        assert (tmp_path / saved_header["data file"]).is_file()
+        np.testing.assert_array_equal(Sequence4D.load(saved_path).data, sequence.data)
     assert tuple(saved_header["kinds"]) == tuple(sequence_header(time_first)["kinds"])
     assert np.allclose(
         saved_header["space directions"],
@@ -246,10 +252,22 @@ def test_repository_sample_layout_is_reversible(name, expected_dtype):
 
 @pytest.mark.skipif(not SAMPLE_DIR or not Path(SAMPLE_DIR).is_dir(), reason="optional sample directory is unavailable")
 @pytest.mark.parametrize("name", ["seg.seq.nrrd", "edited_mask.seq.nrrd"])
-def test_real_sample_layout_round_trip(name):
+def test_real_sample_layout_round_trip(name, tmp_path):
     path = Path(SAMPLE_DIR) / name
-    original, _ = nrrd.read(str(path), index_order="F")
+    original, original_header = nrrd.read(str(path), index_order="F")
     sequence = Sequence4D.load(path)
 
     assert sequence.data.shape == (74, 112, 110, 18)
     assert np.array_equal(sequence.transform.to_original(sequence.data), original)
+    saved_path = tmp_path / name
+    sequence.save(saved_path)
+    saved, saved_header = nrrd.read(str(saved_path), index_order="F")
+    np.testing.assert_array_equal(saved, original)
+    assert saved.dtype == original.dtype
+    for key, value in original_header.items():
+        if key == "type":
+            continue  # Equivalent NRRD type names (e.g. short/int16) may normalize.
+        if key in {"space directions", "space origin", "spacings"}:
+            np.testing.assert_allclose(saved_header[key], value, equal_nan=True)
+        else:
+            np.testing.assert_equal(saved_header[key], value)

@@ -8,7 +8,12 @@ from .editing import (
     raster_line,
     transform_selected_labels,
 )
-from .intensity import CardiacPhaseFrames, detect_cardiac_phases, strongest_signal_frame
+from .intensity import (
+    CardiacPhaseFrames,
+    detect_cardiac_phases,
+    finite_intensity_range,
+    strongest_signal_frame,
+)
 from .interpolation import (
     interpolate_label_frames,
     interpolate_label_keyframes,
@@ -45,6 +50,7 @@ __all__ = [
     "build_threshold_mask",
     "connected_seed_region",
     "fill_polygon",
+    "finite_intensity_range",
     "kittler_threshold",
     "remove_small_components",
     "remove_small_components_4d",

@@ -8,3 +8,4 @@ release/
 *.egg-info/
 .venv/
 *.seq.raw
+docs/

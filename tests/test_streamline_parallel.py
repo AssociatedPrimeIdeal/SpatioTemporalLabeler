@@ -59,3 +59,30 @@ def test_parent_can_cancel_before_submitting_slice_batches(worker_pool):
         trace_planar_slices([np.ones((8, 9, 10), np.float32)] * 3,
                             (1, 1, 1), np.eye(3), StreamlineConfig(), PlanarConfig(True),
                             cancelled=lambda: True, executor=pool)
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_empty_mask_slices_are_not_serialized_and_keep_complete_indices(empty):
+    from concurrent.futures import Future
+    class RecordingExecutor:
+        calls = 0
+        def submit(self, function, world, masks, *args):
+            self.calls += 1
+            assert np.all(np.any(masks, axis=(1, 2)))
+            result = Future()
+            result.set_result(function(world, masks, *args))
+            return result
+    components = [np.full((9, 10, 11), v, np.float32) for v in (2, 4, 6)]
+    mask = np.zeros((9, 10, 11), bool)
+    if not empty:
+        mask[2:5, 4:6, 5:8] = True
+    config = StreamlineConfig(max_steps=4, min_speed=.1, grid_spacing_voxels=1)
+    planar = PlanarConfig(True)
+    arguments = (components, (1, 1, 1), np.eye(3), config, planar)
+    expected = trace_planar_slices(*arguments, seed_mask=mask)
+    executor = RecordingExecutor()
+    actual = trace_planar_slices(*arguments, seed_mask=mask, executor=executor)
+    assert (executor.calls == 0) == empty
+    for plane in expected:
+        np.testing.assert_array_equal(actual[plane].values, expected[plane].values)
+        np.testing.assert_array_equal(actual[plane].offsets, expected[plane].offsets)

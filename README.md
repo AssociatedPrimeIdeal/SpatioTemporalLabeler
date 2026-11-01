@@ -68,8 +68,14 @@ The repository includes an 18-frame PCMRA image and matching label sequence in `
 spatiotemporal-labeler examples/sample-data
 ```
 
-When a directory is provided, every direct `.nrrd`, `.nii`, and `.nii.gz` file is loaded. Files whose names contain `seg`, `mask`, or `label` are opened as label sequences; the remaining files are opened as image sequences.
+When a directory is provided, every direct `.nrrd`, `.nhdr`, `.nii`, and `.nii.gz` file is loaded. Files whose names contain `seg`, `mask`, or `label` are opened as label sequences; the remaining files are opened as image sequences.
 When present, `pcmra.seq.nrrd` is selected as the initial display image and `seg.seq.nrrd` as the initial label sequence. A 4D image initially opens on the earliest frame with the largest whole-frame sum of absolute finite voxel intensities; `NaN` and infinite values are ignored.
+
+NIfTI-1/2 `.nii` and `.nii.gz` inputs support scalar 3D and 4D sequences. The fourth axis is time: spatial RAS reorientation never changes frame order, and singleton spatial/time axes are retained. Saving labels restores the source layout, affine, spatial units, and temporal metadata. Spatial geometry is converted to mm internally (unspecified units are treated as mm). Vector/component axes and complex voxels are rejected rather than displayed as time frames. Detached `.nhdr` headers are supported; keep their referenced data files beside them.
+
+```bash
+spatiotemporal-labeler --image dynamic.nii.gz --mask labels.nii.gz
+```
 
 You can also launch without arguments and load or drop NRRD/NIfTI files:
 

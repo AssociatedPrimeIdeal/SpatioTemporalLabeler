@@ -211,3 +211,25 @@ def test_rk4_tracks_a_circular_field_and_turn_limit_rejects_sharp_steps():
     short, _ = trace_streamlines(components, (1, 1, 1), np.eye(3),
                                 replace(config, max_steps=1, min_length_mm=1), seed_mask=mask)
     assert len(short) == 0
+
+
+@pytest.mark.parametrize("directions", [("F", "P", "L"), ("R", "A", "H"), ("A", "L", "F")])
+@pytest.mark.parametrize("invalid", [None, np.nan, np.inf])
+def test_component_mapping_matches_float64_reference_without_mutating_sources(directions, invalid):
+    from spatiotemporal_labeler.tools.streamlines import _world_field, DIRECTIONS
+    rng = np.random.default_rng(37)
+    components = [rng.normal(0, 1e4, (7, 8, 9)).astype(np.float32)[:, ::-1, :]
+                  for _ in range(3)]
+    if invalid is not None:
+        components[1][2, 3, 4] = invalid
+    original = [a.copy() for a in components]
+    for component in components:
+        component.flags.writeable = False
+    config = StreamlineConfig(directions=directions, source_scale=.0137,
+                              component_scales=(100 / np.pi, 200 / np.pi, 300 / np.pi))
+    basis = np.asarray([DIRECTIONS[d] for d in directions], dtype=float).T
+    basis *= config.source_scale * np.asarray(config.component_scales)
+    expected = np.einsum("...c,dc->...d", np.stack(components, axis=-1), basis).astype(np.float32)
+    np.testing.assert_array_equal(_world_field(components, config), expected)
+    for source, saved in zip(components, original):
+        np.testing.assert_array_equal(source, saved)

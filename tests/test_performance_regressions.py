@@ -302,3 +302,58 @@ def test_local_brush_recoloring_matches_full_overlays_through_undo(window, plane
     verify()
     window.redo()
     verify()
+
+
+def test_image_switch_reuses_exact_ranges_and_close_releases_cache(window, monkeypatch):
+    first = sequence(np.array([-9., 0., 125., 2.], np.float32).reshape(2, 1, 1, 2))
+    second = sequence(np.ones((2, 1, 1, 2), np.float32))
+    window.images.extend([first, second])
+    window.image_combo.addItem("first")
+    window.image_combo.addItem("second")
+    window.image_combo.setCurrentIndex(1)
+    def rescan(_data):
+        raise AssertionError("Loaded image intensities were rescanned")
+    monkeypatch.setattr(main_window_module, "finite_intensity_range", rescan)
+    window.image_combo.setCurrentIndex(0)
+    assert window.threshold_panel.intensity_bounds == (-9., 125.)
+    window.close_all_files()
+    assert window._image_ranges == {}
+
+
+def test_global_threshold_apply_batches_frames_and_keeps_snapshot(window, monkeypatch):
+    data = np.arange(120, dtype=np.float32).reshape(5, 4, 3, 2)
+    image = sequence(data)
+    mask = sequence(np.zeros(data.shape, np.uint8))
+    window.images.append(image)
+    window.image_combo.addItem("image")
+    window.masks.append(mask)
+    window.mask_combo.addItem("mask")
+    shapes = []
+    build = main_window_module.build_threshold_mask
+    def record(data, *args):
+        shapes.append(data.shape)
+        return build(data, *args)
+    monkeypatch.setattr(main_window_module, "build_threshold_mask", record)
+    window._apply_threshold_mask()
+    assert shapes == [data.shape]
+    saved = window._applied_threshold_mask.copy()
+    window.threshold_panel.set_percent_bounds(50, 100)
+    window._threshold_selection()
+    np.testing.assert_array_equal(window._applied_threshold_mask, saved)
+
+
+def test_unchanged_timeline_preserves_interpolation_rows(window):
+    from spatiotemporal_labeler.ui.frame_labels import FrameLabel
+    from PySide6.QtCore import Qt
+    panel = window.interpolation_panel
+    panel.set_frame_count(6)
+    marker = FrameLabel(2, "peak", "#ff0000")
+    panel.set_frame_labels([marker])
+    item = panel.keyframe_list.item(0)
+    item.setCheckState(Qt.CheckState.Unchecked)
+    panel.set_frame_labels([marker])
+    assert panel.keyframe_list.item(0) is item
+    marker.name = "renamed"
+    panel.set_frame_labels([marker])
+    assert "renamed" in panel.keyframe_list.item(0).text()
+    assert panel.keyframe_list.item(0).checkState() == Qt.CheckState.Unchecked

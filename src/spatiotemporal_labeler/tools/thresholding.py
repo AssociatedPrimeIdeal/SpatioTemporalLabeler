@@ -7,6 +7,8 @@ from numpy.typing import NDArray
 from scipy import ndimage
 from skimage import filters
 
+from .intensity import finite_intensity_range
+
 
 GLOBAL_METHODS = (
     "otsu",
@@ -74,10 +76,10 @@ def kittler_threshold(data: NDArray, bins: int = 256) -> float:
 
 
 def automatic_thresholds(data: NDArray, method: str) -> tuple[float, float]:
-    """Calculate global lower/upper bounds for an automatic threshold method."""
+    """Estimate thresholds from a sample, keeping the full finite upper bound."""
     values = _finite_values(data)
-    low, high = float(values.min()), float(values.max())
-    if low == high:
+    low, high = finite_intensity_range(data)
+    if low == high or values.min() == values.max():
         return low, high
     functions = {
         "otsu": filters.threshold_otsu,

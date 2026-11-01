@@ -6,6 +6,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage
 
+from ._bounding_box import foreground_slices
+
 
 def keyframe_intermediate_frames(
     keyframes: Iterable[int], frame_count: int, *, wrap: bool = True
@@ -198,8 +200,14 @@ def interpolate_label_keyframes(
     if not intermediate:
         raise ValueError("At least one frame is required between the keyframes")
 
-    result = source.copy()
+    original = source
     requested = tuple(label_values)
+    # Every selected voxel in every frame is inside this box. Outside it both
+    # endpoint distances are negative, so interpolation cannot add a label.
+    occupied = np.any(np.isin(source, [int(v) for v in requested if int(v) > 0]), axis=3)
+    bounds = foreground_slices(occupied, margin=1)
+    source = source[bounds + (slice(None),)]
+    result = source.copy()
     distance_cache: dict[tuple[int, int], NDArray | None] = {}
     segments = list(zip(frames, frames[1:]))
     if wrap:
@@ -234,4 +242,8 @@ def interpolate_label_keyframes(
             )
             for offset, frame in enumerate(path):
                 result[..., frame] = segment[..., offset]
-    return result
+    if source.shape == original.shape:
+        return result
+    output = original.copy()
+    output[bounds + (slice(None),)] = result
+    return output

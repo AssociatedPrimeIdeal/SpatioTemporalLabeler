@@ -21,6 +21,26 @@ class CardiacPhaseFrames:
     confidence: float
 
 
+def finite_intensity_range(data: NDArray) -> tuple[float, float]:
+    """Return exact finite extrema without copying the complete sequence."""
+    low, high = np.inf, -np.inf
+    chunks = np.nditer(
+        np.asarray(data),
+        flags=["external_loop", "buffered", "zerosize_ok"],
+        op_flags=["readonly"],
+        order="K",
+        buffersize=1_000_000,
+    )
+    for chunk in chunks:
+        values = chunk[np.isfinite(chunk)]
+        if values.size:
+            low = min(low, float(values.min()))
+            high = max(high, float(values.max()))
+    if low > high:
+        raise ValueError("The image contains no finite intensity values")
+    return low, high
+
+
 def _temporal_signal(data: NDArray[np.number]) -> np.ndarray:
     """Build the global finite-magnitude signal for each time frame.
 

@@ -16,7 +16,7 @@ class SequenceFormatError(ValueError):
     """Raised when a file cannot be interpreted as a spatial 3D+t sequence."""
 
 
-SUPPORTED_IMAGE_SUFFIXES = (".nrrd", ".nii", ".nii.gz")
+SUPPORTED_IMAGE_SUFFIXES = (".nrrd", ".nhdr", ".nii", ".nii.gz")
 NIFTI_LABEL_EXTENSION_PREFIX = "SpatioTemporalLabelerLabels="
 
 
@@ -213,15 +213,33 @@ class NiftiTransform:
 
     @classmethod
     def from_affine(
-        cls, affine: NDArray[np.float64], shape: tuple[int, ...]
+        cls,
+        affine: NDArray[np.float64],
+        shape: tuple[int, ...],
+        spatial_unit: str = "mm",
     ) -> "NiftiTransform":
         if len(shape) not in (3, 4):
-            raise SequenceFormatError(f"Expected a 3D or 4D NIfTI, got shape {shape}")
+            raise SequenceFormatError(
+                f"Expected a scalar 3D or 4D NIfTI (X, Y, Z[, T]), got shape {shape}; "
+                "vector/component axes are not interpreted as time"
+            )
+        if any(size < 1 for size in shape):
+            raise SequenceFormatError(f"NIfTI axes must be nonempty, got shape {shape}")
+        affine = np.asarray(affine, dtype=float)
+        if (
+            affine.shape != (4, 4)
+            or not np.all(np.isfinite(affine))
+            or np.linalg.matrix_rank(affine[:3, :3]) != 3
+        ):
+            raise SequenceFormatError("NIfTI requires a finite, invertible spatial affine")
         source_orientation = nib.orientations.io_orientation(affine)
         ras_orientation = nib.orientations.axcodes2ornt(("R", "A", "S"))
         to_ras = nib.orientations.ornt_transform(source_orientation, ras_orientation)
         to_original = nib.orientations.ornt_transform(ras_orientation, source_orientation)
         canonical_affine = affine @ nib.orientations.inv_ornt_aff(to_ras, shape[:3])
+        # The UI and editing tools use mm. Retain the source affine for saving.
+        unit_to_mm = {"meter": 1000.0, "micron": 0.001}.get(spatial_unit, 1.0)
+        canonical_affine[:3, :] *= unit_to_mm
         basis = np.asarray(canonical_affine[:3, :3], dtype=float)
         spacing = tuple(float(value) for value in nib.affines.voxel_sizes(canonical_affine))
         direction = np.column_stack(
@@ -273,10 +291,18 @@ class Sequence4D:
             raise SequenceFormatError(f"Unsupported medical image format: {source.name}")
         if source.name.lower().endswith((".nii", ".nii.gz")):
             image = nib.load(str(source))
-            data = np.asanyarray(image.dataobj)
+            # Check the header before materializing a potentially large file.
+            # NIfTI time is axis 3; only the first three axes are reoriented.
             transform = NiftiTransform.from_affine(
-                np.asarray(image.affine, dtype=float), data.shape
+                np.asarray(image.affine, dtype=float),
+                image.shape,
+                spatial_unit=image.header.get_xyzt_units()[0],
             )
+            if image.get_data_dtype().kind not in "iuf":
+                raise SequenceFormatError(
+                    f"Expected real scalar NIfTI voxels, got dtype {image.get_data_dtype()}"
+                )
+            data = np.asanyarray(image.dataobj)
             metadata: dict[str, Any] = {}
             for extension in image.header.extensions:
                 try:

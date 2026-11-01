@@ -6,9 +6,23 @@ All notable changes to SpatioTemporal Labeler are documented in this file.
 
 ### Added
 
+- Import and save detached NRRD (`.nhdr`) sequences through file dialogs, drag and drop, and directory loading.
+
 ### Changed
 
 ### Fixed
+
+- Keep bright voxels in threshold masks at 100% by using the complete image sequence's finite intensity range, preserving exact percentage endpoints, and avoiding automatic upper-bound clipping in brighter frames.
+- Normalize NIfTI spatial units to mm for aligned image/label editing while preserving source units on save; validate scalar 3D/4D headers before reading voxel data. Added coverage for NIfTI-1/2, compressed/uncompressed files, spatial permutations/flips without mixing time, singleton axes, and temporal metadata round trips.
+
+### Performance
+
+- Reduce full-sequence streamline precomputation by avoiding unnecessary vector-field copies, mapping anatomical components directly, and submitting only nonempty seed slices to workers.
+- Reuse in-plane segment coordinates during streamline projection and scan label bounds once per multisegment 3D rebuild, preserving trajectories and mesh geometry.
+- Reuse exact image intensity ranges when switching loaded images and batch global threshold application across frames.
+- Avoid rebuilding unchanged view titles, temporal axes and interpolation frame rows during navigation.
+- Restrict per-label morphology and keyframe interpolation to occupied spatial regions with the required boundary padding, preserving voxel results.
+- Add a reproducible performance audit on the 18-frame site sample with before/after timings and remaining bottlenecks.
 
 ## 0.5.4 - 2026-10-31
 

@@ -2451,3 +2451,54 @@ def test_brush_updates_all_2d_overlays_and_defers_3d_until_release():
     assert full_refreshes == []
     assert len(surface_refreshes) == 1
     finish_window(window, mask)
+
+
+def test_full_threshold_range_keeps_extrema_missed_by_display_sampling():
+    image_data = np.ones((100, 100, 51, 2), dtype=np.float32)
+    image_data.flat[1] = 125.0
+    image_data.flat[3] = -13.0
+    image_data.flat[5:10:2] = [np.nan, np.inf, -np.inf]
+    window, _image, mask = make_window(
+        image_data, np.zeros(image_data.shape, dtype=np.uint8)
+    )
+    try:
+        panel = window.threshold_panel
+        assert panel.intensity_bounds == (-13.0, 125.0)
+        panel.set_percent_bounds(10.0, 100.0)
+        window._apply_threshold_mask()
+        assert window._applied_threshold_mask.flat[1]
+        assert not window._applied_threshold_mask.flat[3]
+
+        panel.set_percent_bounds(0.0, 100.0)
+        window._apply_threshold_mask()
+        assert np.array_equal(window._applied_threshold_mask, np.isfinite(image_data))
+    finally:
+        finish_window(window, mask)
+
+
+def test_threshold_percentage_endpoints_do_not_round_inward():
+    ensure_application()
+    panel = ThresholdPanel()
+    try:
+        panel.set_image_range(-1.0, 0.2)
+        assert panel.intensity_bounds == (-1.0, 0.2)
+    finally:
+        panel.deleteLater()
+
+
+def test_automatic_threshold_keeps_upper_open_across_frames():
+    image_data = np.zeros((8, 8, 2, 2), dtype=np.float32)
+    image_data[4:, :, :, 0] = 10.0
+    image_data[4:, :, :, 1] = 100.0
+    window, _image, mask = make_window(
+        image_data, np.zeros(image_data.shape, dtype=np.uint8)
+    )
+    try:
+        window.cursor[3] = 0
+        panel = window.threshold_panel
+        panel.method.setCurrentIndex(panel.method.findData("otsu"))
+        assert panel.upper.value() == 100.0
+        window._apply_threshold_mask()
+        assert np.all(window._applied_threshold_mask[4:, :, :, :])
+    finally:
+        finish_window(window, mask)

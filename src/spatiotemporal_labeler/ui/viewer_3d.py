@@ -5,6 +5,7 @@ from time import monotonic
 from typing import Any
 
 import numpy as np
+from scipy import ndimage
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -126,7 +127,17 @@ def _label_surface(
     origin: tuple[float, float, float],
     direction: np.ndarray,
     settings: RenderSettings,
+    crop_slices: tuple[slice, slice, slice] | None = None,
 ) -> vtkPolyData:
+    if crop_slices is not None:
+        lower = np.asarray([bound.start for bound in crop_slices], dtype=np.intp)
+        binary = np.asarray(frame[crop_slices] == int(value), dtype=np.uint8)
+    else:
+        return _label_surface_with_bounds(frame, value, spacing, origin, direction, settings)
+    return _binary_surface(binary, lower, spacing, origin, direction, settings)
+
+
+def _label_surface_with_bounds(frame, value, spacing, origin, direction, settings):
     selected = np.asarray(frame) == int(value)
     occupied = [
         np.flatnonzero(np.any(selected, axis=tuple(other for other in range(3) if other != axis)))
@@ -138,7 +149,10 @@ def _label_surface(
     upper = np.asarray([indices[-1] + 1 for indices in occupied], dtype=np.intp)
     crop_slices = tuple(slice(int(start), int(stop)) for start, stop in zip(lower, upper))
     binary = np.asarray(selected[crop_slices], dtype=np.uint8)
+    return _binary_surface(binary, lower, spacing, origin, direction, settings)
 
+
+def _binary_surface(binary, lower, spacing, origin, direction, settings):
     image = vtkImageData()
     image.SetDimensions(*binary.shape)
     image.SetSpacing(*spacing)
@@ -213,6 +227,17 @@ def _build_surface_meshes(
     values: frozenset[int],
     settings: RenderSettings,
 ) -> dict[int, vtkPolyData]:
+    # One bounded label scan replaces one full-frame scan per visible label.
+    if len(values) > 1 and min(values) > 0 and max(values) <= 65536:
+        boxes = ndimage.find_objects(state.frame, max_label=max(values))
+        return {
+            value: (
+                _label_surface(state.frame, value, state.spacing, state.origin,
+                               state.direction, settings, boxes[value - 1])
+                if value > 0 and boxes[value - 1] is not None else vtkPolyData()
+            )
+            for value in sorted(values)
+        }
     return {
         value: _label_surface(
             state.frame,

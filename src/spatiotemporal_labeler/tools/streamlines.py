@@ -152,6 +152,16 @@ def _world_field(components, config):
         raise ValueError("Components must be three matching 3D arrays.")
     basis = np.asarray([DIRECTIONS[d] for d in config.directions], dtype=float).T
     basis *= config.source_scale * np.asarray(config.component_scales)
+    if np.all(np.isfinite(basis)) and all(np.all(np.isfinite(a)) for a in arrays):
+        # Anatomical component directions form a signed permutation. Preserve
+        # the original float64 multiplication and float32 output rounding.
+        field = np.empty((*arrays[0].shape, 3), dtype=np.float32)
+        for axis in range(3):
+            component = int(np.argmax(np.abs(basis[axis])))
+            np.multiply(arrays[component], basis[axis, component],
+                        out=field[..., axis], dtype=np.float64)
+        return field
+    # Preserve zero-times-NaN/Inf behavior for invalid source voxels.
     return np.einsum("...c,dc->...d", np.stack(arrays, axis=-1), basis).astype(np.float32)
 
 
@@ -163,16 +173,20 @@ def _integrate_field(field, spacing, basis, config, seed_mask, cancelled):
     basis = np.asarray(basis, dtype=float)
     field = np.asarray(field, dtype=np.float32)
     finite = np.all(np.isfinite(field), axis=-1)
-    field = np.where(finite[..., None], field, 0)
+    if not np.all(finite):
+        field = np.where(finite[..., None], field, 0)
     if seed_mask is not None:
         seed_mask = np.asarray(seed_mask, dtype=bool)
         if seed_mask.shape != field.shape[:-1]:
             raise ValueError("Seed mask must match the component voxel grid.")
-    speed = np.linalg.norm(np.einsum("...c,dc->...d", field, basis), axis=-1)
     threshold = max(float(config.min_speed), 1e-8)
-    eligible = finite & (speed >= max(threshold, config.seed_min_speed))
-    if seed_mask is not None:
-        eligible &= seed_mask
+    if seed_mask is None:
+        speed = np.linalg.norm(np.einsum("...c,dc->...d", field, basis), axis=-1)
+        eligible = finite & (speed >= max(threshold, config.seed_min_speed))
+    else:
+        eligible = finite & seed_mask
+        speed = np.linalg.norm(np.einsum("...c,dc->...d", field[eligible], basis), axis=-1)
+        eligible[eligible] = speed >= max(threshold, config.seed_min_speed)
     occupied = np.flatnonzero(eligible)
     empty = (np.empty((0, 2, ndim), np.float32), np.empty(0, np.float32))
     if not len(occupied):
@@ -365,10 +379,18 @@ def _parallel_planar_slices(world, spacing, direction, config, mask, cancelled,
             batch_size = max(1, min(16, (8 * 1024**2) // plane_bytes))
             for start in range(0, len(planes), batch_size):
                 _check_cancel(cancelled)
-                stop = start + batch_size
-                yield plane, start, (
-                    np.ascontiguousarray(planes[start:stop]),
-                    None if masks is None else np.ascontiguousarray(masks[start:stop]),
+                stop = min(start + batch_size, len(planes))
+                indices = np.arange(start, stop)
+                if masks is not None:
+                    nonempty = np.any(masks[start:stop], axis=(1, 2))
+                    for index in indices[~nonempty]:
+                        rows[plane][index] = np.empty((0, 5), dtype=np.float32)
+                    indices = indices[nonempty]
+                    if not len(indices):
+                        continue
+                yield plane, indices, (
+                    np.ascontiguousarray(planes[indices]),
+                    None if masks is None else np.ascontiguousarray(masks[indices]),
                     spacing[[h, v]], basis, config,
                 )
 
@@ -379,8 +401,8 @@ def _parallel_planar_slices(world, spacing, direction, config, mask, cancelled,
         task = next(iterator, None)
         if task is None:
             return False
-        plane, start, arguments = task
-        pending[executor.submit(_trace_planar_batch, *arguments)] = (plane, start)
+        plane, indices, arguments = task
+        pending[executor.submit(_trace_planar_batch, *arguments)] = (plane, indices)
         return True
 
     try:
@@ -391,9 +413,10 @@ def _parallel_planar_slices(world, spacing, direction, config, mask, cancelled,
             _check_cancel(cancelled)
             completed, _ = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
             for future in completed:
-                plane, start = pending.pop(future)
+                plane, indices = pending.pop(future)
                 batch = future.result()
-                rows[plane][start:start + len(batch)] = batch
+                for index, value in zip(indices, batch):
+                    rows[plane][index] = value
                 submit()
     finally:
         for future in pending:
@@ -475,6 +498,8 @@ def project_all_slices(
         safe_delta = np.where(parallel, 1.0, delta)
         half = (slab_mm if slab_mm > 0 else spacing[fixed]) * 0.5
         lower, upper = np.minimum(da, db) - half, np.maximum(da, db) + half
+        planar_start = a[:, [h, v]]
+        planar_delta = b[:, [h, v]] - planar_start
         values, offsets = [], [0]
         for index in range(shape[fixed]):
             _check_cancel(cancelled)
@@ -484,10 +509,12 @@ def project_all_slices(
             second = (center + half - da[candidates]) / safe_delta[candidates]
             lo = np.where(parallel[candidates], 0.0, np.maximum(0.0, np.minimum(first, second)))
             hi = np.where(parallel[candidates], 1.0, np.minimum(1.0, np.maximum(first, second)))
-            start = a[candidates] + lo[:, None] * (b[candidates] - a[candidates])
-            end = a[candidates] + hi[:, None] * (b[candidates] - a[candidates])
-            keep = (hi >= lo) & (np.linalg.norm(end[:, [h, v]] - start[:, [h, v]], axis=1) > 1e-7)
-            rows = np.column_stack((start[keep][:, [h, v]], end[keep][:, [h, v]], speeds[candidates[keep]]))
+            selected_start = planar_start[candidates]
+            selected_delta = planar_delta[candidates]
+            start = selected_start + lo[:, None] * selected_delta
+            end = selected_start + hi[:, None] * selected_delta
+            keep = (hi >= lo) & (np.linalg.norm(end - start, axis=1) > 1e-7)
+            rows = np.column_stack((start[keep], end[keep], speeds[candidates[keep]]))
             values.append(rows.astype(np.float32))
             offsets.append(offsets[-1] + len(rows))
         result[plane] = SliceSegments(np.concatenate(values), np.asarray(offsets, dtype=np.int64))

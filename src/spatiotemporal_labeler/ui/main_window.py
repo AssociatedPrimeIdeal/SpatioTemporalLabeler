@@ -46,7 +46,11 @@ from PySide6.QtWidgets import (
 )
 
 from spatiotemporal_labeler.i18n import translate
-from spatiotemporal_labeler.io import Sequence4D, is_supported_image_path
+from spatiotemporal_labeler.io import (
+    SUPPORTED_IMAGE_SUFFIXES,
+    Sequence4D,
+    is_supported_image_path,
+)
 from spatiotemporal_labeler.model import (
     EditCommand,
     LabelDefinition,
@@ -67,6 +71,7 @@ from spatiotemporal_labeler.tools import (
     automatic_thresholds,
     build_threshold_mask,
     fill_polygon,
+    finite_intensity_range,
     RegionGrowConfig,
     grow_region_4d,
     detect_cardiac_phases,
@@ -108,7 +113,9 @@ from .streamline_panel import StreamlinePanel
 PLANE_AXES = {"X-Y": (0, 1, 2), "X-Z": (0, 2, 1), "Y-Z": (1, 2, 0)}
 TEMPORAL_AXES = {"X-T": 0, "Y-T": 1, "Z-T": 2}
 AXIS_NAMES = ("X", "Y", "Z", "T")
-MEDICAL_IMAGE_FILTER = "Medical images (*.nrrd *.nii *.nii.gz)"
+MEDICAL_IMAGE_FILTER = (
+    f"Medical images ({' '.join('*' + suffix for suffix in SUPPORTED_IMAGE_SUFFIXES)})"
+)
 MASK_NAME_TOKENS = ("seg", "mask", "label")
 MAX_GROW_STROKE_SEEDS = 500_000
 TEMPORAL_TIME_STRETCHES = (1.0, 2.0, 4.0)
@@ -189,6 +196,7 @@ class MainWindow(QMainWindow):
             self.settings.value("temporal/time_stretch", 1.0)
         )
         self._image_levels: dict[int, tuple[float, float]] = {}
+        self._image_ranges: dict[int, tuple[float, float]] = {}
         self._threshold_cache: np.ndarray | None = None
         self._threshold_signature: tuple[object, ...] | None = None
         self._threshold_frame_cache: dict[int, np.ndarray] = {}
@@ -1441,6 +1449,8 @@ class MainWindow(QMainWindow):
             lower, upper = automatic_thresholds(
                 image.data[..., self.cursor[3]], method
             )
+            if method != "hysteresis":
+                upper = self._image_value_range[1]
             self.threshold_panel.set_bounds(lower, upper)
         except Exception as error:
             QMessageBox.critical(self, self._tr("threshold_failed"), str(error))
@@ -1482,11 +1492,14 @@ class MainWindow(QMainWindow):
         parameters = self._threshold_parameters()
         if parameters is None:
             return None
-        image, _method, _lower, _upper, _radius, signature = parameters
+        image, method, lower, upper, radius, signature = parameters
         if self._threshold_cache is None or signature != self._threshold_signature:
-            selection = np.empty(image.data.shape, dtype=bool)
-            for frame in range(image.frame_count):
-                selection[..., frame] = self._threshold_frame(frame)
+            if method == "manual" or method in GLOBAL_METHODS:
+                selection = build_threshold_mask(image.data, method, lower, upper, radius)
+            else:
+                selection = np.empty(image.data.shape, dtype=bool)
+                for frame in range(image.frame_count):
+                    selection[..., frame] = self._threshold_frame(frame)
             self._threshold_cache = selection
             self._threshold_signature = signature
             self._threshold_frame_cache = {
@@ -1880,7 +1893,7 @@ class MainWindow(QMainWindow):
                 (
                     "NIfTI image (*.nii.gz *.nii)"
                     if mask.source_format == "nifti"
-                    else "NRRD sequence (*.seq.nrrd *.nrrd)"
+                    else "NRRD sequence (*.seq.nrrd *.nrrd *.nhdr)"
                 ),
             )
             if not selected:
@@ -1947,6 +1960,7 @@ class MainWindow(QMainWindow):
         self._last_active_image = None
         self._mask_labels.clear()
         self._image_levels.clear()
+        self._image_ranges.clear()
         self._grow_footprint_offset_cache.clear()
 
         self.cursor = [0, 0, 0, 0]
@@ -2040,20 +2054,25 @@ class MainWindow(QMainWindow):
                 ]
             self.cursor[3] = int(np.clip(self.cursor[3], 0, image.frame_count - 1))
         self._last_active_image = image
-        sample = image.data.flat[:: max(1, image.data.size // 500_000)]
-        finite = sample[np.isfinite(sample)]
-        if finite.size:
-            data_low, data_high = float(finite.min()), float(finite.max())
-            self._image_value_range = (data_low, data_high)
-            saved_levels = self._image_levels.get(id(image))
-            if saved_levels is None:
+        key = id(image)
+        if key not in self._image_ranges:
+            # Cache exact extrema; images are read-only throughout editing.
+            try:
+                self._image_ranges[key] = finite_intensity_range(image.data)
+            except ValueError:
+                self._image_ranges[key] = (0.0, 1.0)
+        self._image_value_range = self._image_ranges[key]
+        if key not in self._image_levels:
+            sample = image.data.flat[:: max(1, image.data.size // 500_000)]
+            finite = sample[np.isfinite(sample)]
+            if finite.size:
                 low, high = np.percentile(finite, (1.0, 99.0))
-                saved_levels = (float(low), float(high if high != low else low + 1.0))
-                self._image_levels[id(image)] = saved_levels
-            self._levels = saved_levels
-        else:
-            self._image_value_range = (0.0, 1.0)
-            self._levels = self._image_levels.setdefault(id(image), (0.0, 1.0))
+                self._image_levels[key] = (
+                    float(low), float(high if high != low else low + 1.0)
+                )
+            else:
+                self._image_levels[key] = (0.0, 1.0)
+        self._levels = self._image_levels[key]
         data_low, data_high = self._image_value_range
         self.threshold_panel.set_image_range(data_low, data_high)
         self.grow_panel.set_image_range(data_low, data_high)

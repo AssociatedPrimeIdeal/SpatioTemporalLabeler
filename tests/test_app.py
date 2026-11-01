@@ -22,6 +22,12 @@ def test_sequence_directory_discovers_all_images_and_masks(tmp_path):
         "seg.seq.nrrd",
         "ignored.nrrd",
         "anatomy.nii.gz",
+        "dynamic.nii",
+        "segmentation.nii.gz",
+        "labels.nhdr",
+        "magnitude.nhdr",
+        "magnitude.raw.gz",
+        "notes.txt",
     ]
     for name in names:
         (tmp_path / name).touch()
@@ -31,15 +37,19 @@ def test_sequence_directory_discovers_all_images_and_masks(tmp_path):
 
     assert [path.name for path in images] == [
         "anatomy.nii.gz",
+        "dynamic.nii",
         "flow_x.seq.nrrd",
         "flow_y.seq.nrrd",
         "flow_z.seq.nrrd",
         "ignored.nrrd",
         "mag.seq.nrrd",
+        "magnitude.nhdr",
         "pcmra.seq.nrrd",
     ]
     assert [path.name for path in masks] == [
         "edited_mask.seq.nrrd",
+        "labels.nhdr",
+        "segmentation.nii.gz",
         "seg.seq.nrrd",
     ]
 
