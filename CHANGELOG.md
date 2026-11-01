@@ -6,6 +6,14 @@ All notable changes to SpatioTemporal Labeler are documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## 0.5.5 - 2026-11-02
+
+### Added
+
 - Import and save detached NRRD (`.nhdr`) sequences through file dialogs, drag and drop, and directory loading.
 
 ### Changed
